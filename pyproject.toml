@@ -6,6 +6,10 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "attr>=0.3.2",
+    "attrs>=25.4.0",
+    "isort>=8.0.1",
     "lmstudio>=1.5.0",
     "pydantic>=2.12.5",
+    "pyside6>=6.10.2",
+    "rich>=14.3.3",
 ]
