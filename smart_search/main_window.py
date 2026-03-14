@@ -1,165 +1,29 @@
-"""
-AI Launcher - LM Studio entegrasyonlu spotlight benzeri uygulama
-Gereksinimler: uv add PySide6 lmstudio pydantic attrs rich
-"""
-
-from __future__ import annotations
-
-import logging
 import subprocess
-import threading
 import webbrowser
-from typing import Optional
-from enum import Enum
+import threading
 
-from attrs import define, field
-from pydantic import BaseModel, Field
-from rich.console import Console
-from rich.logging import RichHandler
-from PySide6.QtCore import Qt, QThread, Signal, QTimer
-from PySide6.QtGui import QColor, QPalette, QKeySequence, QShortcut
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QWidget, QVBoxLayout, QLineEdit,
-    QPushButton, QLabel, QFrame, QGraphicsDropShadowEffect,
+    QApplication,
+    QWidget,
+    QVBoxLayout,
+    QLineEdit,
+    QPushButton,
+    QLabel,
+    QFrame,
     QSizePolicy,
+    QGraphicsDropShadowEffect,
 )
 
-# ─── Loglama ─────────────────────────────────────────────────────────────────
+from smart_search.config import LauncherConfig
+from smart_search.state import AppState, LauncherState
+from smart_search.worker import AIWorker
+from smart_search.result_label import AIResultLabel
+from smart_search.log import log
+from smart_search.create_button import make_button
+from typing import Optional
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(message)s",
-    handlers=[RichHandler(rich_tracebacks=True)],
-)
-log = logging.getLogger("ai_launcher")
-console = Console()
-
-# ─── Veri Modelleri (Pydantic) ────────────────────────────────────────────────
-
-class LauncherConfig(BaseModel):
-    window_width: int = Field(default=480, ge=300, le=900)
-    window_opacity: float = Field(default=0.97, ge=0.5, le=1.0)
-    ai_max_tokens: int = Field(default=300, ge=50, le=2000)
-    lm_studio_host: str = Field(default="localhost:1234")
-    model_id: Optional[str] = Field(default=None)
-    theme_bg: str = Field(default="#3c3c3c")
-    theme_close: str = Field(default="#e05555")
-
-
-class SearchResult(BaseModel):
-    query: str
-    result_type: str
-    content: str
-    success: bool = True
-
-
-# ─── Durum (Attrs) ────────────────────────────────────────────────────────────
-
-class AppState(Enum):
-    IDLE = "idle"
-    THINKING = "thinking"
-    RESULT = "result"
-
-
-@define
-class LauncherState:
-    query: str = field(default="")
-    ai_result: str = field(default="")
-    state: AppState = field(default=AppState.IDLE)
-    is_connected: bool = field(default=False)
-
-
-# ─── AI Worker Thread ─────────────────────────────────────────────────────────
-
-class AIWorker(QThread):
-    chunk_ready = Signal(str)
-    result_ready = Signal(str)
-    error_occurred = Signal(str)
-
-    def __init__(self, query: str, config: LauncherConfig):
-        super().__init__()
-        self.query = query
-        self.config = config
-        self._full_text = ""
-
-    def run(self):
-        try:
-            import lmstudio as lms
-
-            log.info(f"[AI] Sorgu: '{self.query}'")
-            self._full_text = ""
-
-            # lms.Client() — host belirtmeden de çalışır (localhost:1234 default)
-            # host belirtmek için: lms.Client(api_host="localhost:1234")
-            with lms.Client() as client:
-                if self.config.model_id:
-                    model = client.llm.model(self.config.model_id)
-                else:
-                    model = client.llm.model()
-
-                # respond_stream ile streaming
-                for fragment in model.respond_stream(
-                    self.query,
-                    config={"maxTokens": self.config.ai_max_tokens},
-                ):
-                    self._full_text += fragment.content
-                    self.chunk_ready.emit(self._full_text)
-
-            log.info(f"[AI] Tamamlandı ({len(self._full_text)} karakter)")
-            self.result_ready.emit(self._full_text)
-
-        except Exception as e:
-            err = str(e)
-            log.error(f"[AI] Hata: {err}")
-            self.error_occurred.emit(err)
-
-
-# ─── Özel Buton ───────────────────────────────────────────────────────────────
-
-def make_button(text, bg="#525252", hover="#646464", text_align="left"):
-    """CSS :hover ile stil değişen buton — Python event override yok."""
-    btn = QPushButton(text)
-    btn.setCursor(Qt.CursorShape.PointingHandCursor)
-    btn.setStyleSheet(f"""
-        QPushButton {{
-            background-color: {bg};
-            color: #f0f0f0;
-            border: none;
-            border-radius: 10px;
-            padding: 10px 16px;
-            font-size: 14px;
-            text-align: {text_align};
-        }}
-        QPushButton:hover {{
-            background-color: {hover};
-        }}
-    """)
-    return btn
-
-
-# ─── AI Sonuç Etiketi ─────────────────────────────────────────────────────────
-
-class AIResultLabel(QLabel):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWordWrap(True)
-        self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        self.setMinimumHeight(46)
-        self.setMaximumHeight(220)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        self.setStyleSheet("""
-            QLabel {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 #1a6bbf, stop:1 #2288dd);
-                color: white;
-                border-radius: 10px;
-                padding: 10px 14px;
-                font-size: 14px;
-            }
-        """)
-
-
-# ─── Ana Pencere ──────────────────────────────────────────────────────────────
 
 class LauncherWindow(QWidget):
     def __init__(self, config: LauncherConfig):
@@ -181,9 +45,9 @@ class LauncherWindow(QWidget):
 
     def _init_window(self):
         self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint |
-            Qt.WindowType.WindowStaysOnTopHint |
-            Qt.WindowType.Tool
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFixedWidth(self.config.window_width)
@@ -247,9 +111,9 @@ class LauncherWindow(QWidget):
 
         # Eylem butonları
         actions = [
-            ("🌐  İnternette ara",  self._search_web),
-            ("📁  Dosyalarda ara",   self._search_files),
-            ("📦  Flatpak'ta ara",   self._search_flatpak),
+            ("🌐  İnternette ara", self._search_web),
+            ("📁  Dosyalarda ara", self._search_files),
+            ("📦  Flatpak'ta ara", self._search_flatpak),
         ]
         self._action_btns: list[QPushButton] = []
         for label, slot in actions:
@@ -261,7 +125,9 @@ class LauncherWindow(QWidget):
             self._action_btns.append(btn)
 
         # Kapat butonu
-        self._close_btn = make_button("Kapat", bg=self.config.theme_close, hover="#ff6666", text_align="center")
+        self._close_btn = make_button(
+            "Kapat", bg=self.config.theme_close, hover="#ff6666", text_align="center"
+        )
         self._close_btn.setFixedHeight(46)
         self._close_btn.clicked.connect(self.hide)
         self._close_btn.hide()
@@ -279,6 +145,7 @@ class LauncherWindow(QWidget):
         def _check():
             try:
                 import lmstudio as lms
+
                 with lms.Client() as client:
                     client.llm.list_loaded()
                 self.state.is_connected = True
@@ -367,9 +234,15 @@ class LauncherWindow(QWidget):
         q = self.state.query
         if not q:
             return
-        for cmd in [["nautilus", "--search", q], ["dolphin", "--search", q], ["thunar", q]]:
+        for cmd in [
+            ["nautilus", "search", q],
+            ["dolphin", "search", q],
+            ["thunar", q],
+        ]:
             try:
-                subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(
+                    cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                )
                 log.info(f"[Dosya] {cmd[0]}: {q}")
                 return
             except FileNotFoundError:
@@ -380,9 +253,14 @@ class LauncherWindow(QWidget):
         q = self.state.query
         if not q:
             return
-        for term in [["xterm", "-e", f"flatpak search '{q}'; read"], ["gnome-terminal", "--", "bash", "-c", f"flatpak search '{q}'; read"]]:
+        for term in [
+            ["xterm", "-e", f"flatpak search '{q}'; read"],
+            ["gnome-terminal", "--", "bash", "-c", f"flatpak search '{q}'; read"],
+        ]:
             try:
-                subprocess.Popen(term, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(
+                    term, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                )
                 log.info(f"[Flatpak] {q}")
                 return
             except FileNotFoundError:
@@ -393,7 +271,9 @@ class LauncherWindow(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self._drag_pos = (
+                event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            )
 
     def mouseMoveEvent(self, event):
         if event.buttons() & Qt.MouseButton.LeftButton and hasattr(self, "_drag_pos"):
@@ -408,38 +288,3 @@ class LauncherWindow(QWidget):
         for btn in self._action_btns:
             btn.hide()
         self.adjustSize()
-
-
-# ─── Başlat ───────────────────────────────────────────────────────────────────
-
-def main():
-    import sys
-
-    console.print("[bold cyan]🚀 AI Launcher başlatılıyor…[/bold cyan]")
-
-    config = LauncherConfig()
-    app = QApplication(sys.argv)
-    app.setApplicationName("AI Launcher")
-    app.setStyle("Fusion")
-
-    palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window, QColor(44, 44, 44))
-    palette.setColor(QPalette.ColorRole.WindowText, QColor(240, 240, 240))
-    palette.setColor(QPalette.ColorRole.Base, QColor(52, 52, 52))
-    palette.setColor(QPalette.ColorRole.Text, QColor(240, 240, 240))
-    palette.setColor(QPalette.ColorRole.Button, QColor(60, 60, 60))
-    palette.setColor(QPalette.ColorRole.ButtonText, QColor(240, 240, 240))
-    app.setPalette(palette)
-
-    window = LauncherWindow(config)
-    window.show()
-
-    console.print("[green]✅ Pencere açık — ESC veya 'kapat' ile gizle[/green]")
-    console.print(f"[yellow]⚙️  LM Studio host: {config.lm_studio_host}[/yellow]")
-    console.print("[dim]Enter'a basarak AI'ya sor[/dim]")
-
-    sys.exit(app.exec())
-
-
-if __name__ == "__main__":
-    main()

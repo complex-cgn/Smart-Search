@@ -5,7 +5,6 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "attr>=0.3.2",
     "attrs>=25.4.0",
     "isort>=8.0.1",
     "lmstudio>=1.5.0",
@@ -13,3 +12,6 @@ dependencies = [
     "pyside6>=6.10.2",
     "rich>=14.3.3",
 ]
+
+[project.scripts]
+smart-search = "smart_search.ui:main"
