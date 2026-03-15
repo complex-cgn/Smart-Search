@@ -10,14 +10,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QLineEdit,
     QPushButton,
-    QLabel,
     QFrame,
-    QSizePolicy,
     QGraphicsDropShadowEffect,
 )
 
 from smart_search.config import LauncherConfig
-from smart_search.state import AppState, LauncherState
+from smart_search.state import LauncherState
 from smart_search.worker import AIWorker
 from smart_search.result_label import AIResultLabel
 from smart_search.log import log
